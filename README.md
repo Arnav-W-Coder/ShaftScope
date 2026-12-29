@@ -1,8 +1,58 @@
-# ShaftScope
+# ShaftScope | Live motor vibration monitor
 
-When a camera mount shakes, is the vibration synchronized with a spinning motor or coming from a separate source? ShaftScope compares two steady-speed recordings from a three-axis accelerometer. It tracks the shaft frequency and twice that frequency, then looks for a shared peak away from both. Applications include robot cooling fans, test rigs and motors running at steady speed.
+Track a motor at a known steady speed. ShaftScope reads an ADXL345 over Linux SPI or generates a reproducible signal, computes spectra in C++20 and shows persistent changes in a local browser. A separate comparison tool helps distinguish vibration synchronized with shaft motion from a fixed-frequency source.
 
-## Reproduce an experiment
+## Run the live experiment
+
+Linux or WSL, Make, a C++20 compiler with Linux SPI headers and Python 3.10+ with SQLite. No package downloads or accounts are required once those tools are installed.
+
+```sh
+make test
+python3 monitor.py
+```
+
+Open [127.0.0.1:8766](http://127.0.0.1:8766). Leave it running for 36 seconds. Switch between overall vibration, shaft frequency and the second harmonic. Ctrl+C stops acquisition. Start a new run to compare it with an earlier one using the history selector.
+
+### What to look for
+
+The simulated 1,800 RPM shaft runs at 30 Hz. Every 36 seconds its amplitude rises from 0.09 to 0.32 g between seconds 12 and 24. The 60 Hz harmonic and independent 93 Hz component remain unchanged. The table records a local simulated run. Times are based on sample indices, excluding browser polling delay.
+
+| Elapsed | State | Overall RMS | Interpretation |
+| --- | --- | ---: | --- |
+| 2.56 s | Learning | 0.0731 g | First complete window |
+| 11.52 s | Stable | 0.0731 g | First check against frozen reference |
+| 14.08 s | Watch | 0.2280 g | Elevated readings |
+| 16.64 s | Alert | 0.2292 g | Overall and shaft bands persist above limits |
+| 29.44 s | Stable | 0.0731 g | Three recovery windows |
+
+### Hardware monitoring
+
+Follow the bench setup below first. Only start on a known healthy machine at steady speed. Substitute the actual device and measured RPM.
+
+```sh
+python3 monitor.py --device /dev/spidev0.0 --rpm 1800 --healthy-start
+```
+
+The first seven overlapping windows (10.24 seconds) become the reference **on every start**. An existing fault during calibration may be missed. Keep load, mounting and speed consistent. The detector tracks changes in amplitude. It cannot identify bearing failures, predict remaining life or replace machine protection.
+
+### Data path
+
+1. A dedicated C++ acquisition thread feeds an 8,192-sample bounded ring. A second thread computes a new spectrum every 1,024 samples (1.28 seconds). Queue saturation stops acquisition instead of silently joining discontinuous data. This is a soft real-time design.
+2. Each line from `./shaftscope stream demo 1800` carries the exclusive sample count, overall RMS, 1× and 2× band RMS, peak Hz above bin 2, and 200 display maxima. Python checks line width, finite values and sequence continuity. The dashboard uses reduced spectra. The RMS calculations use full resolution.
+3. Each band has its own threshold equal to its reference median plus the largest of 0.015 g, half the median and six scaled median absolute deviations (scale 1.4826). Three consecutive exceedances trigger an alert. Three readings below 90% of that limit clear the band. These are experimental heuristics. Overlapping windows are correlated.
+4. SQLite WAL stores derived metrics and states in `shaftscope.sqlite`. The writer prunes data older than 30 days every 256 windows and on the first frame. Only the current spectrum lives in memory. Use `--db PATH` to isolate machines. Run one monitor per database.
+5. A loopback-only HTTP server serves the dashboard and JSON at `/api`. Use `/api?3` for run 3. The dashboard lists the latest 50 runs and shows the last 240 windows per run. For full history query the database directly.
+
+```sql
+SELECT run, n / 800.0 AS elapsed_s, rms, shaft, harmonic, reason
+FROM frames WHERE state = 'Alert' ORDER BY run, n;
+```
+
+### Verification
+
+`make test` exercises register transactions, queue overflow and wraparound, spectral normalization, CSV validation, threshold persistence, corrupt stream rejection, database retention and an accelerated 36-second C++ to Python simulation. The fake SPI bus checks software behavior only. Physical timing, calibration and detection accuracy on real machines remain unverified.
+
+## Two-speed comparison
 
 Linux or WSL, GNU Make and a C++20 compiler with Linux SPI headers. No external libraries. Replay works without hardware.
 

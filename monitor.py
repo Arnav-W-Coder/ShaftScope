@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import json
 import math
+import signal
 import sqlite3
 import statistics
 import subprocess
@@ -163,6 +164,7 @@ def main():
 
     thread = threading.Thread(target=worker)
     thread.start()
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     print("Open http://"+server.host, flush=True)
     try:
         server.serve_forever()

@@ -226,3 +226,6 @@ __marimo__/
 shaftscope
 test_driver
 *.csv
+
+*.sqlite*
+__pycache__/

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ShaftScope | Condition monitor</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;padding:24px 5%;max-width:1260px;background:#0b141a;color:#edf4f5;font:15px system-ui}
+header,section,.bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{padding-bottom:22px;border-bottom:1px solid #28414a}
+strong{font-size:22px;letter-spacing:-.8px;margin-right:auto}
+strong span{color:#6ce1c5}
+select{font:inherit;max-width:100%;background:#162630;border:1px solid #36515c;color:inherit;padding:9px;border-radius:7px}
+h1{font-size:clamp(26px,4vw,42px);letter-spacing:-1px;margin:22px 0 4px}
+p,small,footer{color:#a8bcc4;line-height:1.6}
+p{margin:4px 0 20px}
+article,section div{background:#11212a;border:1px solid #233a44;border-radius:12px;padding:18px}
+section div{flex:1;min-width:145px}
+b{display:block;font:600 26px monospace;margin:8px 0}
+article{margin:14px 0}
+h2{margin:0 auto 8px 0;font-size:17px}
+canvas{display:block;width:100%;height:210px}
+#state[data-state=Alert],#warning{color:#ff967f}
+#state[data-state=Watch]{color:#efc46b}
+#state[data-state=Stable]{color:#6ce1c5}
+#warning:empty{display:none}
+#warning{margin-top:20px}
+#mode{font:13px monospace;letter-spacing:1px;color:#88d7ff}
+li{margin:7px 0}
+footer{font-size:13px}
+@media(max-width:520px){body{padding:15px}section{gap:8px}section div{padding:10px;min-width:130px}article{padding:12px}b{font-size:20px}}
+</style>
+<header><strong><span>▥</span> ShaftScope</strong><span id="mode"></span><select aria-label="Run" id="runs"></select></header>
+<main>
+<div id="warning" role="alert"></div>
+<h1 id="state" aria-live="polite">Waiting for samples</h1>
+<p id="detail">Each spectrum needs 2.56 seconds of signal.</p>
+<section id="cards"></section>
+<article><div class="bar"><h2>Vibration trend</h2>
+<select id="metric" aria-label="Band"><option value="rms">Overall</option><option value="shaft">Shaft · 1×</option><option value="harmonic">Second harmonic · 2×</option></select></div>
+<canvas id="trend" aria-label="Acceleration over time"></canvas>
+<small>RMS g · seconds since start · dashed line shows the alert threshold · coral points mark alert windows</small></article>
+<article id="live"><h2>Latest spectrum</h2><canvas id="spectrum" aria-label="Current frequency spectrum"></canvas>
+<small>Hz · strongest bin per 2 Hz interval in g · vertical markers show 1× and 2× RPM frequencies</small></article>
+<article><h2>State changes</h2><small>Latest 240 windows in this run</small><ol id="log"></ol></article>
+<footer>Local monitoring · Nominal 800 Hz · 2,048 samples per window · 50% overlap · Fixed speed assumed</footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const bands = ['rms','shaft','harmonic'];
+let data;
+function chart(id, values, limit, labels, marks, alerts=[]) {
+  const canvas=$(id), ctx=canvas.getContext('2d'), w=canvas.clientWidth, h=canvas.clientHeight;
+  const scale=window.devicePixelRatio||1;
+  canvas.width=w*scale; canvas.height=h*scale;
+  ctx.scale(scale,scale);
+  const top=Math.max(.01,limit,...values)*1.12;
+  const x=i=>52+(w-70)*i/Math.max(1,values.length-1);
+  const y=v=>12+(h-40)*(1-v/top);
+  function line(a,b,c,d,color) {
+    ctx.strokeStyle=color; ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.stroke();
+  }
+  ctx.font='11px monospace';ctx.fillStyle='#b0c9d0';
+  for(let i=0;i<=4;i++){
+    const value=top*i/4;
+    ctx.fillText(value.toFixed(3),0,y(value)+4);
+    line(52,y(value),w-18,y(value),'#29404a');
+  }
+  ctx.fillText(labels[0],52,h-6);ctx.textAlign='right';ctx.fillText(labels[1],w-18,h-6);
+  if(limit){ctx.setLineDash([5,4]);line(52,y(limit),w-18,y(limit),'#efc46b');ctx.setLineDash([])}
+  for(const fraction of marks) {
+    const pos=52+(w-70)*fraction;
+    line(pos,12,pos,h-28,'#efc46b');
+  }
+  ctx.lineWidth=2;
+  values.forEach((v,i)=>{
+    if(id==='spectrum') line(x(i),y(0),x(i),y(v),'#88d7ff');
+    else {
+      if(i) line(x(i-1),y(values[i-1]),x(i),y(v),'#6ce1c5');
+      ctx.fillStyle=alerts[i]?'#ff967f':'#6ce1c5';
+      ctx.fillRect(x(i)-2,y(v)-2,4,4);
+    }
+  });
+}
+function render(){
+  if(!data) return;
+  const {runs,rows,spectrum,error,now}=data;
+  const row=rows.at(-1), run=runs.find(r=>r.id===row?.run);
+  $('warning').textContent=error||'';
+  $('live').hidden=!spectrum.length;
+  if(!row || !run){
+    $('state').textContent='Waiting for samples';
+    $('detail').textContent='No readings available yet.';
+    $('cards').replaceChildren();$('log').replaceChildren();
+    $('trend').width=1;return;
+  }
+  const past=run.id!==runs[0].id, stale=!past&&(now-row.stamp>5||error);
+  $('mode').textContent=(run.source==='demo'?'SIMULATION':'SPI')+' · '+run.rpm+' RPM';
+  $('state').dataset.state=stale?'':row.state;
+  $('state').textContent=(past?'Archived · ':stale?'Stopped or stale · last state was ':'')+row.state;
+  $('detail').textContent=row.reason || (row.state==='Learning'?'Building reference from seven windows.':
+    'Compared with the first 10.24 seconds of this run.')+' Latest sample at '+(row.n/800).toFixed(2)+' s.';
+  const limits=JSON.parse(run.limits)||[];
+  $('cards').replaceChildren(...[...bands,'peak'].map((key,i)=>{
+    const box=document.createElement('div'), v=document.createElement('b'), note=document.createElement('small');
+    v.textContent=row[key].toFixed(i===3?1:3)+(i===3?' Hz':' g');
+    note.textContent=i===3?'Dominant frequency':limits.length?'Limit '+limits[i].toFixed(3)+' g':'Learning reference';
+    box.append(['Overall RMS','Shaft · 1×','Harmonic · 2×','Peak'][i],v,note);return box;
+  }));
+  const key=$('metric').value;
+  chart('trend',rows.map(r=>r[key]),limits[bands.indexOf(key)]||0,
+    [rows[0],row].map(r=>(r.n/800).toFixed(1)+' s'),[],rows.map(r=>r.state==='Alert'));
+  if(spectrum.length) chart('spectrum',spectrum,0,['0 Hz','400 Hz'],[run.rpm/24000,run.rpm/12000]);
+  $('log').replaceChildren(...rows.filter((r,i)=>!i||r.state!==rows[i-1].state||r.reason!==rows[i-1].reason)
+    .reverse().map(r=>{
+      const item=document.createElement('li');
+      item.textContent=(r.n/800).toFixed(2)+' s · '+r.state+' '+r.reason;return item;
+    }));
+}
+let request=0;
+async function refresh(){
+  const seq=++request, selected=$('runs').value;
+  try{
+    const res=await fetch('/api?'+selected,{signal:AbortSignal.timeout(4000)});
+    const next=await res.json();
+    if(seq!==request)return;
+    data=next;
+    if($('runs').dataset.latest!==String(data.runs[0]?.id)){
+      $('runs').replaceChildren(new Option('Latest run',''),...data.runs.map(r=>
+        new Option('#'+r.id+' · '+new Date(r.started*1000).toLocaleString(),r.id)));
+      $('runs').dataset.latest=String(data.runs[0]?.id);
+      $('runs').value=selected;
+    }
+    render();
+  }catch(e){$('warning').textContent='Disconnected · displayed measurements may be stale.'}
+  finally{if(seq===request)setTimeout(()=>{if(seq===request)refresh()},1000)}
+}
+$('runs').onchange=refresh;$('metric').onchange=render;window.onresize=render;refresh();
+</script>
+</html>

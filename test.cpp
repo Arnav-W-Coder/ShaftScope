@@ -1,3 +1,4 @@
+#include "stream.hpp"
 #include "spectrum.hpp"
 #include <cassert>
 #include <iostream>
@@ -24,6 +25,16 @@ void rejects(auto action) {
 }
 
 int main() {
+    Ring<2> ring;
+    Sample s{};
+    assert(ring.push({1,0,0}) && ring.push({2,0,0}));
+    rejects([&]{ ring.push({}); });
+    assert(ring.pop(s) && s[0]==1);
+    assert(ring.push({3,0,0}));
+    ring.close();
+    assert(ring.pop(s) && s[0]==2);
+    assert(ring.pop(s) && s[0]==3);
+    assert(!ring.pop(s) && !ring.push({}));
     FakeBus bus;
     Accelerometer<FakeBus> sensor(bus);
     rejects([&]{ sensor.start(); });

@@ -1,3 +1,4 @@
+#include "stream.hpp"
 #include "spectrum.hpp"
 #include <fstream>
 #include <iostream>
@@ -49,7 +50,9 @@ double speed(const char* arg) {
 
 int main(int argc, char** argv) try {
     std::string cmd = argc>1 ? argv[1] : "";
-    if (cmd=="capture" && argc==3) {
+    if (cmd=="stream" && argc==4) {
+        stream(argv[2],speed(argv[3]),std::string(argv[2])=="fixture" ? 36*rate : 0);
+    } else if (cmd=="capture" && argc==3) {
         save(capture(argv[2], rate*10));
     } else if (cmd=="demo" && argc==3) {
         double hz = speed(argv[2]);
@@ -85,7 +88,7 @@ int main(int argc, char** argv) try {
         std::cout << "hz,power_g2\n";
         for (unsigned k=0; k<p.size(); ++k) std::cout << k*spacing << ',' << p[k] << '\n';
     } else {
-        std::cerr << "shaftscope demo RPM | capture /dev/spidev0.0 | spectrum FILE | compare FILE RPM FILE RPM\n";
+        std::cerr << "shaftscope stream SOURCE RPM | demo RPM | capture /dev/spidev0.0 | spectrum FILE | compare FILE RPM FILE RPM\n";
         return 2;
     }
     return std::cout.flush() ? 0 : 1;

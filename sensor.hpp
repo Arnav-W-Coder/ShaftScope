@@ -83,22 +83,23 @@ public:
     }
 };
 
-inline std::vector<Sample> capture(const char* path, unsigned n) {
+template<class Sink>
+void acquire(const char* path, Sink accept) {
     using namespace std::chrono;
     Spi spi(path);
     Accelerometer<Spi> sensor(spi);
-    std::vector<Sample> samples;
-    samples.reserve(n);
+
     sensor.start();
     try {
         auto last = steady_clock::now();
-        while (samples.size() < n) {
+        bool running = true;
+        while (running) {
             auto count = sensor.pending();
             if (steady_clock::now() - last > milliseconds(38))
                 throw std::runtime_error("Sampling interrupted or sensor stalled");
             if (!count) std::this_thread::sleep_for(milliseconds(1));
-            while (count-- && samples.size() < n) {
-                samples.push_back(sensor.next());
+            while (count-- && running) {
+                running = accept(sensor.next());
                 last = steady_clock::now();
             }
         }
@@ -107,5 +108,14 @@ inline std::vector<Sample> capture(const char* path, unsigned n) {
         throw;
     }
     sensor.stop();
+}
+
+inline std::vector<Sample> capture(const char* path, unsigned n) {
+    std::vector<Sample> samples;
+    samples.reserve(n);
+    acquire(path, [&](Sample s) {
+        samples.push_back(s);
+        return samples.size() < n;
+    });
     return samples;
 }
